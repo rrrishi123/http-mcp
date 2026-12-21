@@ -26,6 +26,7 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rrrishi123/http-mcp/auth"
@@ -57,6 +58,8 @@ type rpcResp struct {
 type server struct {
 	out    *bufio.Writer
 	client *http.Client
+	mu     sync.Mutex  // one writer on stdout at a time; the self-reexec takes it so no response is cut mid-line (reexec.go)
+	rx     reexecState // watcher → reader-loop hand-off for the self-reexec (reexec.go)
 }
 
 func logf(format string, a ...any) { fmt.Fprintf(os.Stderr, "http-mcp: "+format+"\n", a...) }
@@ -68,6 +71,22 @@ func (s *server) send(resp rpcResp) {
 		logf("marshal: %v", err)
 		return
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.out.Write(b)
+	s.out.WriteByte('\n')
+	s.out.Flush()
+}
+
+// notify — a JSON-RPC NOTIFICATION (no id) to the client, e.g.
+// notifications/tools/list_changed after a self-reexec brought new tools.
+func (s *server) notify(method string) {
+	b, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method})
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.out.Write(b)
 	s.out.WriteByte('\n')
 	s.out.Flush()
@@ -859,9 +878,19 @@ func main() {
 		out:    bufio.NewWriter(os.Stdout),
 		client: &http.Client{Timeout: 120 * time.Second},
 	}
-	logf("started; stdio MCP; %d tools", len(s.tools()))
+	logf("started; stdio MCP; %d tools; %s", len(s.tools()), selfVersion())
 
 	r := bufio.NewReader(os.Stdin)
+	// SELF-REEXEC (reexec.go): when the binary on disk is replaced by a release,
+	// this process re-executes the new image on the same stdio — the client keeps
+	// its pipes. The resumed image announces its (possibly new) tool list.
+	if resumedAfterReexec(os.Getenv) {
+		logf("resumed after self-reexec; now %s; announcing tools/list_changed", selfVersion())
+		s.notify("notifications/tools/list_changed")
+	}
+	if reexecEnabled(os.Getenv) {
+		go s.watchSelf(reexecEvery) // decides only; the exec happens below, between requests
+	}
 	for {
 		line, err := r.ReadBytes('\n')
 		if len(line) > 0 {
@@ -871,6 +900,10 @@ func main() {
 			} else {
 				s.handle(req)
 			}
+			// BETWEEN REQUESTS: the last line was consumed whole and answered, the
+			// next read has not been issued — the one safe point to become the new
+			// image (reexec.go). Returns at once when nothing is due.
+			s.execIfDue()
 		}
 		if err != nil {
 			if err != io.EOF {
