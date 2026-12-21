@@ -34,6 +34,7 @@ import (
 const (
 	paneSendHubEnv   = "HTTP_MCP_HUB"
 	paneSendActorEnv = "HTTP_MCP_ACTOR"
+	paneSendTokenEnv = "HTTP_MCP_TOKEN" // the hub's shared secret (its -token / EIGHT_TOKEN) -> X-8-Token; unset = no header
 )
 
 // paneSendTool — the tools/list entry.
@@ -63,7 +64,7 @@ func paneSendTool() map[string]any {
 // paneSendRequest — PURE: the verb's args + env become the ONE http_request args
 // they are. Every argument except "hub" is the body, verbatim. Returns the args
 // and "" — or nil and the reason the verb refuses (only ever: no hub).
-func paneSendRequest(args map[string]any, hubEnv, actorEnv string) (map[string]any, string) {
+func paneSendRequest(args map[string]any, hubEnv, actorEnv, tokenEnv string) (map[string]any, string) {
 	hub := strings.TrimSpace(str(args["hub"]))
 	if hub == "" {
 		hub = strings.TrimSpace(hubEnv)
@@ -82,6 +83,9 @@ func paneSendRequest(args map[string]any, hubEnv, actorEnv string) (map[string]a
 	if a := strings.TrimSpace(actorEnv); a != "" {
 		headers["X-8-Actor"] = a
 	}
+	if t := strings.TrimSpace(tokenEnv); t != "" {
+		headers["X-8-Token"] = t // the hub's auth() wants it on every write once a token is set
+	}
 	return map[string]any{
 		"method":  "POST",
 		"url":     strings.TrimRight(hub, "/") + "/panes/send",
@@ -92,7 +96,7 @@ func paneSendRequest(args map[string]any, hubEnv, actorEnv string) (map[string]a
 
 // paneSend — the verb: resolve hub + actor from env, then BE the http_request.
 func (s *server) paneSend(args map[string]any) (any, bool) {
-	req, why := paneSendRequest(args, os.Getenv(paneSendHubEnv), os.Getenv(paneSendActorEnv))
+	req, why := paneSendRequest(args, os.Getenv(paneSendHubEnv), os.Getenv(paneSendActorEnv), os.Getenv(paneSendTokenEnv))
 	if why != "" {
 		return toolErr(why), false
 	}

@@ -132,7 +132,7 @@ func TestPaneSend_NoActorNoHeader(t *testing.T) {
 // t4: no hub anywhere => refuse. Never default.
 func TestPaneSend_NoHubRefuses(t *testing.T) {
 	t.Setenv(paneSendHubEnv, "")
-	req, why := paneSendRequest(map[string]any{"panes": []any{"%1"}, "text": "x"}, "", "")
+	req, why := paneSendRequest(map[string]any{"panes": []any{"%1"}, "text": "x"}, "", "", "")
 	if req != nil || !strings.Contains(why, paneSendHubEnv) {
 		t.Fatalf("expected a refusal naming %s, got req=%v why=%q", paneSendHubEnv, req, why)
 	}
@@ -159,5 +159,33 @@ func TestPaneSend_Advertised(t *testing.T) {
 	}
 	if n != 1 {
 		t.Fatalf("pane_send advertised %d times", n)
+	}
+}
+
+// t5: the hub's shared token rides X-8-Token from HTTP_MCP_TOKEN, nothing more
+// (ring #11164/#11165: with EIGHT_TOKEN set, auth() wants it on every write).
+func TestPaneSend_TokenHeaderFromEnvOnly(t *testing.T) {
+	srv, seen := hubStub(t, `{"sent":0,"total":0,"denied":0,"targets":[],"queued":{}}`)
+	t.Setenv(paneSendActorEnv, "")
+	t.Setenv(paneSendTokenEnv, "")
+	s := testServer(srv)
+	_, _ = s.callTool("pane_send", map[string]any{"hub": srv.URL, "panes": []any{"%1"}, "text": "x"})
+	t.Setenv(paneSendTokenEnv, "hub-shared-secret")
+	_, _ = s.callTool("pane_send", map[string]any{"hub": srv.URL, "panes": []any{"%1"}, "text": "x"})
+	got := seen()
+	if len(got) != 2 {
+		t.Fatalf("hub saw %d requests, want 2", len(got))
+	}
+	// hubStub records X-8-Actor and Content-Type; the token is asserted via the pure core
+	req, why := paneSendRequest(map[string]any{"hub": srv.URL, "text": "x"}, "", "", "")
+	if why != "" || req["headers"].(map[string]any)["X-8-Token"] != nil {
+		t.Fatalf("no token env => no X-8-Token header: %v %q", req["headers"], why)
+	}
+	req, _ = paneSendRequest(map[string]any{"hub": srv.URL, "text": "x"}, "", "", " hub-shared-secret ")
+	if req["headers"].(map[string]any)["X-8-Token"] != "hub-shared-secret" {
+		t.Fatalf("token env => X-8-Token header, trimmed: %v", req["headers"])
+	}
+	if _, has := req["body"].(map[string]any)["X-8-Token"]; has {
+		t.Fatal("the token is a header, never a body field")
 	}
 }
