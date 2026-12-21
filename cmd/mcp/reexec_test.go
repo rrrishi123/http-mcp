@@ -58,6 +58,37 @@ func TestReexecWatch_VanishedResetsThenRecovers(t *testing.T) {
 	}
 }
 
+// The hand-off: the watcher DECIDES (set), the reader loop ACTS (take) exactly
+// once per proposed image; a failed exec is handed back (failed/takeAdopt) so
+// the watcher adopts it and stops proposing it.
+func TestReexecState_SetTakeOnce_FailedAdopt(t *testing.T) {
+	var rx reexecState
+	if _, _, ok := rx.take(); ok {
+		t.Fatal("take with nothing due must report false")
+	}
+	sig := fileSig{Size: 20, ModTime: 3, Inode: 101, Exec: true}
+	rx.set("/x/wire", sig)
+	rx.set("/x/wire", sig) // idempotent: the same image proposed twice is one due
+	p, got, ok := rx.take()
+	if !ok || p != "/x/wire" || got != sig {
+		t.Fatalf("take: ok=%v path=%q sig=%+v", ok, p, got)
+	}
+	if _, _, ok := rx.take(); ok {
+		t.Fatal("a due image must be consumed by one take")
+	}
+	if _, ok := rx.takeAdopt(); ok {
+		t.Fatal("nothing failed yet, nothing to adopt")
+	}
+	rx.failed(sig)
+	a, ok := rx.takeAdopt()
+	if !ok || a != sig {
+		t.Fatalf("takeAdopt after failed: ok=%v sig=%+v", ok, a)
+	}
+	if _, ok := rx.takeAdopt(); ok {
+		t.Fatal("adopt must be consumed once")
+	}
+}
+
 func TestResumeEnv_SetsFlagOnceAndKeepsTheRest(t *testing.T) {
 	in := []string{"PATH=/usr/bin", "EIGHT_MCP_RESUMED=1", "HTTP_MCP_HUB=http://127.0.0.1:7070", "EIGHT_MCP_RESUMED=0"}
 	out := resumeEnv(in)

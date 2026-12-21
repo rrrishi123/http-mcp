@@ -58,7 +58,8 @@ type rpcResp struct {
 type server struct {
 	out    *bufio.Writer
 	client *http.Client
-	mu     sync.Mutex // one writer on stdout at a time; the self-reexec takes it so no response is cut mid-line (reexec.go)
+	mu     sync.Mutex  // one writer on stdout at a time; the self-reexec takes it so no response is cut mid-line (reexec.go)
+	rx     reexecState // watcher → reader-loop hand-off for the self-reexec (reexec.go)
 }
 
 func logf(format string, a ...any) { fmt.Fprintf(os.Stderr, "http-mcp: "+format+"\n", a...) }
@@ -888,7 +889,7 @@ func main() {
 		s.notify("notifications/tools/list_changed")
 	}
 	if reexecEnabled(os.Getenv) {
-		go s.watchSelf(r, reexecEvery)
+		go s.watchSelf(reexecEvery) // decides only; the exec happens below, between requests
 	}
 	for {
 		line, err := r.ReadBytes('\n')
@@ -899,6 +900,10 @@ func main() {
 			} else {
 				s.handle(req)
 			}
+			// BETWEEN REQUESTS: the last line was consumed whole and answered, the
+			// next read has not been issued — the one safe point to become the new
+			// image (reexec.go). Returns at once when nothing is due.
+			s.execIfDue()
 		}
 		if err != nil {
 			if err != io.EOF {
