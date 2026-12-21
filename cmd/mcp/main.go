@@ -180,6 +180,7 @@ func (s *server) tools() []any {
 				"required": []any{"recipe"},
 			},
 		},
+		paneSendTool(),
 	}
 }
 
@@ -815,6 +816,9 @@ func (s *server) callTool(name string, args map[string]any) (any, bool) {
 
 	case "become":
 		return s.become(args), false
+
+	case "pane_send":
+		return s.paneSend(args)
 	}
 	return toolErr("unknown tool: " + name), false
 }
