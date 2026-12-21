@@ -65,9 +65,11 @@ func paneSendTool() map[string]any {
 // they are. Every argument except "hub" is the body, verbatim. Returns the args
 // and "" — or nil and the reason the verb refuses (only ever: no hub).
 func paneSendRequest(args map[string]any, hubEnv, actorEnv, tokenEnv string) (map[string]any, string) {
-	hub := strings.TrimSpace(str(args["hub"]))
+	argHub := strings.TrimRight(strings.TrimSpace(str(args["hub"])), "/")
+	envHub := strings.TrimRight(strings.TrimSpace(hubEnv), "/")
+	hub := argHub
 	if hub == "" {
-		hub = strings.TrimSpace(hubEnv)
+		hub = envHub
 	}
 	if hub == "" {
 		return nil, "pane_send needs a hub: pass hub or set " + paneSendHubEnv +
@@ -83,7 +85,12 @@ func paneSendRequest(args map[string]any, hubEnv, actorEnv, tokenEnv string) (ma
 	if a := strings.TrimSpace(actorEnv); a != "" {
 		headers["X-8-Actor"] = a
 	}
-	if t := strings.TrimSpace(tokenEnv); t != "" {
+	// The token belongs to ONE hub: the env-configured one. A hub ARGUMENT is
+	// chosen by the calling agent, i.e. by whatever text steers it, so a
+	// prompt-injected call naming another hub must never carry the secret
+	// (higgs #11170). An argument naming a different hub gets no token; that hub
+	// answers 401 if it needs one — visible, not interpreted.
+	if t := strings.TrimSpace(tokenEnv); t != "" && (argHub == "" || argHub == envHub) {
 		headers["X-8-Token"] = t // the hub's auth() wants it on every write once a token is set
 	}
 	return map[string]any{

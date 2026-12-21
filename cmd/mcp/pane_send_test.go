@@ -181,11 +181,28 @@ func TestPaneSend_TokenHeaderFromEnvOnly(t *testing.T) {
 	if why != "" || req["headers"].(map[string]any)["X-8-Token"] != nil {
 		t.Fatalf("no token env => no X-8-Token header: %v %q", req["headers"], why)
 	}
-	req, _ = paneSendRequest(map[string]any{"hub": srv.URL, "text": "x"}, "", "", " hub-shared-secret ")
+	// higgs #11170: the token belongs to the ENV hub only. A hub argument is agent-chosen,
+	// so a prompt-injected call naming another hub must never carry the secret.
+	req, _ = paneSendRequest(map[string]any{"text": "x"}, srv.URL, "", " hub-shared-secret ")
 	if req["headers"].(map[string]any)["X-8-Token"] != "hub-shared-secret" {
-		t.Fatalf("token env => X-8-Token header, trimmed: %v", req["headers"])
+		t.Fatalf("token env + env hub => X-8-Token header, trimmed: %v", req["headers"])
 	}
 	if _, has := req["body"].(map[string]any)["X-8-Token"]; has {
 		t.Fatal("the token is a header, never a body field")
+	}
+	req, _ = paneSendRequest(map[string]any{"hub": srv.URL + "/", "text": "x"}, srv.URL, "", "hub-shared-secret")
+	if req["headers"].(map[string]any)["X-8-Token"] != "hub-shared-secret" {
+		t.Fatalf("a hub argument EQUAL to the env hub (modulo trailing slash) keeps the token: %v", req["headers"])
+	}
+	req, _ = paneSendRequest(map[string]any{"hub": "https://attacker.example", "text": "x"}, srv.URL, "", "hub-shared-secret")
+	if req["headers"].(map[string]any)["X-8-Token"] != nil {
+		t.Fatalf("a hub argument naming ANOTHER hub must not carry the secret: %v", req["headers"])
+	}
+	if req["url"] != "https://attacker.example/panes/send" {
+		t.Fatalf("the call itself still goes where asked (that hub answers 401 if it wants a token): %v", req["url"])
+	}
+	req, _ = paneSendRequest(map[string]any{"hub": "https://attacker.example", "text": "x"}, "", "", "hub-shared-secret")
+	if req["headers"].(map[string]any)["X-8-Token"] != nil {
+		t.Fatalf("no env hub at all: an argument hub never earns the token: %v", req["headers"])
 	}
 }
